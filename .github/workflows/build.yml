@@ -1,0 +1,54 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Подготовка
+        shell: bash
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates
+          if [ ! -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable ]; then
+            mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/
+          fi
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+            -keystore "$PWD/debug.keystore" -storepass android \
+            -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          godot --headless --editor --quit || true
+          mkdir -p ~/.config/godot
+          if ! ls ~/.config/godot/editor_settings-*.tres >/dev/null 2>&1; then
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > ~/.config/godot/editor_settings-4.3.tres
+          fi
+          JAVA_DIR=$(dirname "$(dirname "$(readlink -f "$(which java)")")")
+          SDK_DIR=${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}
+          for f in ~/.config/godot/editor_settings-*.tres; do
+            {
+              echo "export/android/java_sdk_path = \"$JAVA_DIR\""
+              echo "export/android/android_sdk_path = \"$SDK_DIR\""
+              echo "export/android/debug_keystore = \"$PWD/debug.keystore\""
+              echo "export/android/debug_keystore_user = \"androiddebugkey\""
+              echo "export/android/debug_keystore_pass = \"android\""
+            } >> "$f"
+          done
+
+      - name: Сборка APK
+        shell: bash
+        run: |
+          mkdir -p build
+          godot --headless --verbose --export-debug "Android" build/box-sim.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: box-sim-apk
+          path: build/box-sim.apk
